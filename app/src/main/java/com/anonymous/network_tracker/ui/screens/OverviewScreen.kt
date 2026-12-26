@@ -71,13 +71,13 @@ fun OverviewScreen(
     var quotaLoading by remember { mutableStateOf(false) }
     var wifiWatchEnabled by remember { mutableStateOf(WifiSessions.isEnabled(context)) }
     var hasPermission by remember { mutableStateOf(UsageAccess.has(context)) }
-    LaunchedOnResumeEffect(usageState.now) {
+    LaunchedOnResumeEffect(usageState.refreshRevision) {
         hasPermission = UsageAccess.has(context)
         settings = settingsRepo.loadSettings()
         wifiWatchEnabled = WifiSessions.isEnabled(context)
     }
     val activeRange = usageState.activeRange(settings.cycleStartDay)
-    LaunchedEffect(activeRange, selectedNetwork, hasPermission, usageState.now) {
+    LaunchedEffect(activeRange, selectedNetwork, hasPermission, usageState.refreshRevision) {
         appList = emptyList()
         wifiSlices = emptyList()
         error = null
@@ -95,7 +95,7 @@ fun OverviewScreen(
     }
     val cycleRange = RangeUtils.billingCycleRange(settings.cycleStartDay, usageState.now)
     LaunchedEffect(cycleRange, selectedNetwork, hasPermission, settings.mobileLimitBytes, settings.wifiLimitBytes,
-        settings.wifiLimitSsid, wifiWatchEnabled) {
+        settings.wifiLimitSsid, wifiWatchEnabled, usageState.refreshRevision) {
         cycleTotal = 0
         quotaError = null
         quotaLoading = hasPermission && selectedNetwork != "ALL"
@@ -107,7 +107,7 @@ fun OverviewScreen(
             finally { quotaLoading = false }
         }
     }
-    val wifiLimitNetworks = remember(wifiSlices, settings.wifiLimitSsid, usageState.now) {
+    val wifiLimitNetworks = remember(wifiSlices, settings.wifiLimitSsid, usageState.refreshRevision) {
         (WifiSessions.knownNetworks(context) + wifiSlices.mapNotNull { it.ssid } + listOfNotNull(settings.wifiLimitSsid))
             .distinct().sorted()
     }
@@ -678,7 +678,7 @@ fun WifiSlicesCard(
             val grandSliceTotal = slices.sumOf { it.totals.total }.coerceAtLeast(1L)
             Text(tr("Network shares and state breakdowns are estimates."), color = TextMuted, fontSize = 12.sp)
             slices.forEach { slice ->
-                val sliceName = if (slice.ssid.isNullOrEmpty()) "Other networks" else slice.ssid
+                val sliceName = if (slice.ssid.isNullOrEmpty()) tr("Other networks") else slice.ssid
                 val sliceTotal = slice.totals.total
                 val slicePercent = (sliceTotal.toDouble() / grandSliceTotal.toDouble()) * 100.0
                 Row(

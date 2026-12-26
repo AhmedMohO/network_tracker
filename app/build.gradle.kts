@@ -28,8 +28,8 @@ android {
         applicationId = "com.anonymous.network_tracker"
         minSdk = 24
         targetSdk = 36
-        versionCode = 16
-        versionName = "2.0.2"
+        versionCode = 17
+        versionName = "2.0.3"
 
         testInstrumentationRunner = "com.anonymous.network_tracker.ValidationTestRunner"
     }

@@ -91,4 +91,18 @@ class WifiUsageReconciliationTest {
         assertEquals(4_500_000_000_000_001, networks["Cafe"]!![10]!![0])
         assertEquals(1L, networks[null]!![10]!![0])
     }
+
+    @Test fun soleObservedFallbackSsidReceivesUnflushedLiveSummaryDelta() {
+        val networks = linkedMapOf<String?, HashMap<Int, LongArray>>(
+            "Ahmed Moh" to hashMapOf(10 to bytes(60, 20))
+        )
+        reconcileWifiBytes(
+            networks,
+            mapOf(10 to longArrayOf(100, 40, 50, 10), 20 to longArrayOf(30, 10, 0, 0)),
+            fallbackSsid = "Ahmed Moh"
+        )
+        assertEquals(setOf<String?>("Ahmed Moh"), networks.keys)
+        assertArrayEquals(longArrayOf(100, 40, 50, 10), networks["Ahmed Moh"]!![10])
+        assertArrayEquals(longArrayOf(30, 10, 0, 0), networks["Ahmed Moh"]!![20])
+    }
 }

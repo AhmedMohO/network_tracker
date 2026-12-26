@@ -45,14 +45,14 @@ fun AppDetailScreen(
     val repo = remember(context) { UsageRepository.getInstance(context) }
     val settingsRepo = remember(context) { SettingsRepository.getInstance(context) }
     var settings by remember { mutableStateOf(settingsRepo.loadSettings()) }
-    LaunchedOnResumeEffect(usageState.now) { settings = settingsRepo.loadSettings() }
+    LaunchedOnResumeEffect(usageState.refreshRevision) { settings = settingsRepo.loadSettings() }
     val range = usageState.activeRange(settings.cycleStartDay)
     val network = usageState.selectedNetwork
     var appItem by remember { mutableStateOf<AppUsageItem?>(null) }
     var wifiSlices by remember { mutableStateOf<List<WifiNetworkSlice>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(uid, range, network, usageState.now) {
+    LaunchedEffect(uid, range, network, usageState.refreshRevision) {
         appItem = null
         wifiSlices = emptyList()
         error = null

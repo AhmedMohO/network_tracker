@@ -129,6 +129,17 @@ fun ProbeScreen(modifier: Modifier = Modifier) {
                         output = listOf(line("%s", settings.loadSettings().alertedKeys))
                     } }) { Text(tr("Run usage check")) }
                     Button(enabled = !running, onClick = { settings.resetAlertKeys(); output = listOf(line("[]")) }) { Text(tr("Reset alerted keys")) }
+                    Button(enabled = !running, onClick = {
+                        val diag = com.anonymous.network_tracker.service.WifiWatchService.diagnostics(context)
+                        val knownCount = com.anonymous.network_tracker.service.WifiSessions.knownNetworks(context).size
+                        output = listOf(
+                            line("Wi-Fi attribution enabled: %s | observing: %s", diag.enabled, diag.observing),
+                            line("Active Wi-Fi networks: %d | resolved: %s", diag.activeWifiCount, diag.hasResolvedSsid),
+                            line("Resolution state: %s", diag.lastReason.name),
+                            line("Permissions — location: %s | service on: %s | background: %s", diag.hasLocationPermission, diag.locationEnabled, diag.hasBackgroundLocation),
+                            line("Known Wi-Fi networks recorded: %d", knownCount)
+                        )
+                    }) { Text(tr("Wi-Fi observer diagnostics")) }
                 }
             }
             Button(enabled = !running, onClick = { run {

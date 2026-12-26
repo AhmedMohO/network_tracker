@@ -3,7 +3,8 @@ package com.anonymous.network_tracker.core
 // Counters use StatsReader's [rx, tx, foregroundRx, foregroundTx] layout.
 internal fun reconcileWifiBytes(
     byNetwork: MutableMap<String?, HashMap<Int, LongArray>>,
-    summary: Map<Int, LongArray>
+    summary: Map<Int, LongArray>,
+    fallbackSsid: String? = null
 ) {
     for (apps in byNetwork.values) apps.keys.retainAll(summary.keys)
     for ((uid, expected) in summary) {
@@ -19,9 +20,11 @@ internal fun reconcileWifiBytes(
             }
             val missing = expected[direction] - slots.sumOf { it[direction] }
             if (missing > 0) {
-                // Summary includes partial buckets; their SSID cannot be recovered from details.
-                val unknown = byNetwork.getOrPut(null) { HashMap() }.getOrPut(uid) { LongArray(4) }
-                unknown[direction] += missing
+                // Summary can include live/partial buckets not yet flushed to queryDetails.
+                // Only assign to fallbackSsid when the entire covered interval had zero unobserved
+                // gaps and a single connected Wi-Fi SSID; otherwise preserve safely as Unknown.
+                val target = byNetwork.getOrPut(fallbackSsid) { HashMap() }.getOrPut(uid) { LongArray(4) }
+                target[direction] += missing
             }
         }
         for (direction in 0..1) {

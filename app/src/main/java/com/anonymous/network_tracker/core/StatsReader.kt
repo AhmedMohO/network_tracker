@@ -10,6 +10,7 @@ import com.anonymous.network_tracker.data.model.UsageQuery
 import com.anonymous.network_tracker.data.model.UsageTotals
 import com.anonymous.network_tracker.data.model.WifiNetworkSlice
 import com.anonymous.network_tracker.data.model.WifiUsageQuery
+import com.anonymous.network_tracker.data.util.RangeUtils
 import com.anonymous.network_tracker.service.WifiSessions
 
 class UsageAccessDeniedException(message: String = "Usage access permission is not granted") :
@@ -65,6 +66,7 @@ class StatsReader(private val context: Context) {
     }
 
     fun appUsage(q: UsageQuery): LiveUsageResult {
+        WifiSessions.checkpoint(context)
         val totals = HashMap<Int, LongArray>()
         var coveredStart = Long.MAX_VALUE
         var coveredEnd = Long.MIN_VALUE
@@ -119,38 +121,18 @@ class StatsReader(private val context: Context) {
 
     @Suppress("DEPRECATION")
     fun appUsageByWifiNetwork(q: WifiUsageQuery): WifiUsageResult {
+        WifiSessions.checkpoint(context)
         val now = System.currentTimeMillis()
-        val sessions = WifiSessions.sessions(context, q.start, q.end, now)
+        // shortcut: detail buckets longer than the one-day padding can stay Unknown; widen if OEMs use longer buckets.
+        val detailStart = q.start.coerceAtLeast(RangeUtils.DAY_MS) - RangeUtils.DAY_MS
+        val detailEnd = minOf(q.end, now) + RangeUtils.DAY_MS
+        val timeline = WifiSessions.timeline(context, detailStart, detailEnd, now)
 
         val byNetwork = LinkedHashMap<String?, HashMap<Int, LongArray>>()
         var coveredStart = Long.MAX_VALUE
         var coveredEnd = Long.MIN_VALUE
 
-        val stats = try {
-            nsm.queryDetails(ConnectivityManager.TYPE_WIFI, null, q.start, q.end)
-        } catch (_: SecurityException) {
-            throw UsageAccessDeniedException()
-        }
-
-        stats.use { s ->
-            val b = NetworkStats.Bucket()
-            while (s.hasNextBucket()) {
-                s.getNextBucket(b)
-                if (b.tag != NetworkStats.Bucket.TAG_NONE) continue
-
-                for ((ssid, bytes) in wifiBucketShares(
-                    b.startTimeStamp, b.endTimeStamp, b.rxBytes, b.txBytes, sessions, q
-                )) {
-                    val slot = byNetwork.getOrPut(ssid) { HashMap() }.getOrPut(b.uid) { LongArray(4) }
-                    slot[0] += bytes[0]
-                    slot[1] += bytes[1]
-                }
-            }
-        }
-
         val summary = HashMap<Int, LongArray>()
-        coveredStart = Long.MAX_VALUE
-        coveredEnd = Long.MIN_VALUE
         forEachBucket(ConnectivityManager.TYPE_WIFI, q.start, q.end) { b ->
             if (b.tag != NetworkStats.Bucket.TAG_NONE) return@forEachBucket
             val slot = summary.getOrPut(b.uid) { LongArray(4) }
@@ -163,7 +145,36 @@ class StatsReader(private val context: Context) {
             coveredStart = minOf(coveredStart, b.startTimeStamp)
             coveredEnd = maxOf(coveredEnd, b.endTimeStamp)
         }
-        reconcileWifiBytes(byNetwork, summary)
+        val queryEndClamped = minOf(q.end, now)
+        var spanStart = q.start
+        var spanEnd = queryEndClamped
+        if (summary.isNotEmpty() && timeline.any { !it.disconnected && it.start < q.end && it.end > q.start }) {
+            try {
+                nsm.queryDetails(ConnectivityManager.TYPE_WIFI, null, detailStart, detailEnd)?.use { stats ->
+                    val b = NetworkStats.Bucket()
+                    while (stats.hasNextBucket()) {
+                        stats.getNextBucket(b)
+                        if (b.tag != NetworkStats.Bucket.TAG_NONE || b.uid !in summary) continue
+                        val bucketEnd = minOf(b.endTimeStamp, now)
+                        if (bucketEnd > q.start && b.startTimeStamp < q.end) {
+                            spanStart = minOf(spanStart, b.startTimeStamp)
+                            spanEnd = maxOf(spanEnd, bucketEnd)
+                        }
+                        for ((ssid, bytes) in wifiBucketSharesFromTimeline(
+                            b.startTimeStamp, bucketEnd, b.rxBytes, b.txBytes, timeline, q
+                        )) {
+                            val slot = byNetwork.getOrPut(ssid) { HashMap() }.getOrPut(b.uid) { LongArray(4) }
+                            slot[0] += bytes[0]
+                            slot[1] += bytes[1]
+                        }
+                    }
+                }
+            } catch (_: SecurityException) {
+                throw UsageAccessDeniedException()
+            }
+        }
+        val fallbackSsid = soleObservedWifiSsid(spanStart, spanEnd, timeline)
+        reconcileWifiBytes(byNetwork, summary, fallbackSsid = fallbackSsid)
 
         if (summary.isEmpty()) {
             coveredStart = q.start

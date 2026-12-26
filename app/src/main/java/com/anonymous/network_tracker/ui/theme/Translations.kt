@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.util.Locale
 
 object Translations {
+    private val arabicNumberLocale = Locale.forLanguageTag("ar-u-nu-arab")
     @Volatile private var arabic: Map<String, String>? = null
     fun load(context: Context): Map<String, String> = arabic ?: synchronized(this) {
         arabic ?: context.assets.open("translations-ar.json").bufferedReader().use { reader ->
@@ -17,7 +18,9 @@ object Translations {
     }
     fun text(dictionary: Map<String, String>, language: String, text: String, vararg args: Any?): String {
         val translated = if (language == "ar") dictionary[text] ?: text else text
-        return if (args.isEmpty()) translated else String.format(Locale.forLanguageTag(language), translated, *args)
+        if (args.isEmpty()) return translated
+        val locale = if (language == "ar") arabicNumberLocale else Locale.forLanguageTag(language)
+        return String.format(locale, translated, *args)
     }
 }
 

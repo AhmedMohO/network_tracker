@@ -9,7 +9,6 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
-import com.anonymous.network_tracker.data.repository.AlertRules
 import com.anonymous.network_tracker.service.worker.UsageWork
 
 object SyncKeepAlive {
@@ -36,10 +35,12 @@ object SyncKeepAlive {
     }
 
     fun onTick(context: Context) {
-        if (WifiSessions.isEnabled(context)) WifiWatchService.sample(context)
-        if (AlertRules.needsWatch(isEnabled(context), WifiSessions.isEnabled(context))) {
-            arm(context)
+        if (!isEnabled(context)) return
+        if (WifiSessions.isEnabled(context)) {
+            if (WifiSessions.isObserving(context)) WifiSessions.checkpoint(context)
+            else WifiWatchService.sync(context)
         }
+        arm(context)
         runBackgroundTasks(context)
     }
 

@@ -675,5 +675,11 @@
   "Some older snapshots lack download/upload breakdowns.": "بعض اللقطات القديمة لا تتضمن تفاصيل التنزيل والرفع.",
   "Download/upload unavailable": "تفاصيل التنزيل والرفع غير متاحة",
   "No foreground app observed": "لم يتم رصد تطبيق نشط",
-  "This stops sharing and removes only this device's shared data. Other family devices and your local usage records are kept. An active internet connection is required.": "يوقف هذا المشاركة ويحذف البيانات المشتركة لهذا الجهاز فقط. تبقى أجهزة العائلة الأخرى وسجلات الاستهلاك المحلية محفوظة. يلزم اتصال بالإنترنت."
+  "This stops sharing and removes only this device's shared data. Other family devices and your local usage records are kept. An active internet connection is required.": "يوقف هذا المشاركة ويحذف البيانات المشتركة لهذا الجهاز فقط. تبقى أجهزة العائلة الأخرى وسجلات الاستهلاك المحلية محفوظة. يلزم اتصال بالإنترنت.",
+  "Wi-Fi observer diagnostics": "تشخيص مراقب الواي فاي",
+  "Wi-Fi attribution enabled: %s | observing: %s": "إسناد الواي فاي مفعّل: %s | قيد المراقبة: %s",
+  "Active Wi-Fi networks: %d | resolved: %s": "شبكات الواي فاي النشطة: %d | تم التعرف عليها: %s",
+  "Resolution state: %s": "حالة التعرف على الشبكة: %s",
+  "Permissions — location: %s | service on: %s | background: %s": "الأذونات — الموقع: %s | الخدمة مفعّلة: %s | الخلفية: %s",
+  "Known Wi-Fi networks recorded: %d": "شبكات الواي فاي المسجلة: %d"
 }

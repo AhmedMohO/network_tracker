@@ -48,15 +48,28 @@ object LiveProbe {
         return if (level in 0..100) level else null
     }
 
+    @Suppress("DEPRECATION")
     fun connection(context: Context): String {
         val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return "NONE"
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "NONE"
-        return when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "WIFI"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "MOBILE"
-            else -> "NONE"
+        when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> return "WIFI"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> return "MOBILE"
         }
+        // When a VPN is the active network and omits the underlying transport flag, inspect
+        // non-VPN networks to identify the physical connection carrying traffic.
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+            var hasMobile = false
+            for (network in cm.allNetworks.orEmpty()) {
+                val c = cm.getNetworkCapabilities(network) ?: continue
+                if (c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
+                if (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return "WIFI"
+                if (c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) hasMobile = true
+            }
+            if (hasMobile) return "MOBILE"
+        }
+        return "NONE"
     }
 }
 

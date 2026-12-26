@@ -2,6 +2,8 @@ package com.anonymous.network_tracker
 
 import com.anonymous.network_tracker.data.family.*
 import com.anonymous.network_tracker.data.model.AppUsageItem
+import com.anonymous.network_tracker.data.model.UsageTotals
+import com.anonymous.network_tracker.data.model.WifiNetworkSlice
 import com.anonymous.network_tracker.data.util.RangeUtils
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -26,6 +28,47 @@ class FamilyPayloadTest {
         assertEquals(1830L, payloadApps(payload, "ALL").sumOf { it.download })
         assertEquals(3660L, payloadApps(payload, "ALL").sumOf { it.upload })
         assertEquals(0L, payloadApps(payload, "WIFI").sumOf { it.total })
+    }
+
+    @Test fun cappedWifiBreakdownIncludesBothOmittedNetworksAndUnknownBytes() {
+        val day = RangeUtils.midnight(1700000000000L)
+        val end = RangeUtils.midnight(day, 1)
+        val wifi = listOf(AppUsageItem(1, "Browser", "browser", 41, 20, 61))
+        val networks = (1..20).map { WifiNetworkSlice("Network $it", emptyList(), UsageTotals(2, 1, 3)) } +
+            WifiNetworkSlice(null, emptyList(), UsageTotals(1, 0, 1))
+        val payload = familyPayload(wifi, emptyList(), wifi, networks)
+        val sent = payload.getJSONArray("wifiNetworks")
+        assertEquals(20, sent.length())
+        val unknown = (0 until sent.length()).map(sent::getJSONObject).single { it.isNull("ssid") }
+        assertEquals(3L, unknown.getLong("dl"))
+        assertEquals(1L, unknown.getLong("ul"))
+        val series = buildFamilySeries(listOf(FamilySnapshot("child", "Child", "daily", day, payload, end)), day, end)
+        assertEquals(61L, series.wifiNetworks.sumOf { it.total })
+    }
+
+    @Test fun missingOrTruncatedNetworkDetailsAreUnknownWhenOtherDaysHaveABreakdown() {
+        val day = RangeUtils.midnight(1700000000000L)
+        val secondDay = RangeUtils.midnight(day, 1)
+        val end = RangeUtils.midnight(day, 2)
+        val wifi = listOf(AppUsageItem(1, "Browser", "browser", 50, 20, 70))
+        val home = WifiNetworkSlice("Home", emptyList(), UsageTotals(25, 10, 35))
+        val first = FamilySnapshot("child", "Child", "daily", day, familyPayload(wifi, emptyList(), wifi, listOf(home)), secondDay)
+        val second = first.copy(day = secondDay, payload = familyPayload(wifi, emptyList(), wifi), updatedAt = end)
+        val series = buildFamilySeries(listOf(first, second), day, end)
+        assertEquals(140L, series.wifi)
+        assertEquals(mapOf("Home" to 35L, null to 105L), series.wifiNetworks.associate { it.ssid to it.total })
+        assertTrue(buildFamilySeries(listOf(second), secondDay, end).wifiNetworks.isEmpty())
+    }
+
+    @Test fun aPartialDayBreakdownConservesItsReportedWifiTotal() {
+        val day = RangeUtils.midnight(1700000000000L)
+        val end = RangeUtils.midnight(day, 1)
+        val wifi = listOf(AppUsageItem(1, "Browser", "browser", 3, 0, 3))
+        val networks = (1..3).map { WifiNetworkSlice("Network $it", emptyList(), UsageTotals(1, 0, 1)) }
+        val row = FamilySnapshot("child", "Child", "daily", day, familyPayload(wifi, emptyList(), wifi, networks), end)
+        val series = buildFamilySeries(listOf(row), day, day + (end - day) / 2)
+        assertEquals(1L, series.wifi)
+        assertEquals(1L, series.wifiNetworks.sumOf { it.total })
     }
 
     @Test fun legacyTodayTotalsKeepCombinedUsageWithoutInventingNetworkSplits() {

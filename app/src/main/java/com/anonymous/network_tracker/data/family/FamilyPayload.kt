@@ -55,8 +55,17 @@ fun familyPayload(all: List<AppUsageItem>, mobile: List<AppUsageItem>, wifi: Lis
     }
     result.put("totals", JSONObject().put("mobile", mobile.sumOf { it.total }).put("wifi", wifi.sumOf { it.total }))
     networks?.let { list -> result.put("wifiNetworks", JSONArray().apply {
-        list.filter { it.totals.total > 0 }.sortedByDescending { it.totals.total }.take(20).forEach {
-            put(JSONObject().put("ssid", it.ssid ?: JSONObject.NULL).put("dl", it.totals.download).put("ul", it.totals.upload))
+        val used = list.filter { it.totals.total > 0 }
+        val named = used.filter { it.ssid != null }.sortedByDescending { it.totals.total }
+        val shown = named.take(if (used.size > 20) 19 else 20)
+        for (slice in shown) {
+            put(JSONObject().put("ssid", slice.ssid).put("dl", slice.totals.download).put("ul", slice.totals.upload))
+        }
+        val remaining = used.filter { it.ssid == null } + named.drop(shown.size)
+        if (remaining.isNotEmpty()) {
+            put(JSONObject().put("ssid", JSONObject.NULL)
+                .put("dl", remaining.sumOf { it.totals.download })
+                .put("ul", remaining.sumOf { it.totals.upload }))
         }
     }) }
     return result
@@ -117,6 +126,7 @@ fun buildFamilySeries(rows: List<FamilySnapshot>, start: Long, end: Long, networ
     partial = partial?.takeIf { it in days }
     var mobile = 0L; var wifi = 0L; var splitMissing = 0
     val wifiNetworks = LinkedHashMap<String?, Long>()
+    var hasWifiBreakdown = false
     val allApps = ArrayList<AppUsageItem>()
     val bins = days.toSortedMap().map { (day, row) ->
         val coverage = familyCoverage(row)
@@ -132,19 +142,49 @@ fun buildFamilySeries(rows: List<FamilySnapshot>, start: Long, end: Long, networ
             it.copy(download = dl, upload = ul, total = if (it.total == it.download + it.upload) dl + ul else portion(it.total), isEstimated = estimated)
         }
         allApps.addAll(apps)
+        val totals = row.payload.optJSONObject("totals")
+        val recordedWifi = when {
+            totals != null && totals.has("mobile") && totals.has("wifi") -> {
+                mobile += portion(totals.optLong("mobile"))
+                totals.optLong("wifi").coerceAtLeast(0)
+            }
+            row.payload.has("mobileApps") && row.payload.has("wifiApps") -> {
+                mobile += portion(payloadApps(row.payload, "MOBILE").sumOf { it.total })
+                payloadApps(row.payload, "WIFI").sumOf { it.total }.coerceAtLeast(0)
+            }
+            else -> {
+                splitMissing++
+                null
+            }
+        }
+        if (recordedWifi != null) wifi += portion(recordedWifi)
+
         val networks = row.payload.optJSONArray("wifiNetworks")
+        val recordedNetworks = LinkedHashMap<String?, Long>()
+        var detailTotal = 0L
         if (networks != null) for (i in 0 until networks.length()) {
             val entry = networks.optJSONObject(i) ?: continue
-            val ssid = if (entry.isNull("ssid")) null else entry.optString("ssid")
-            wifiNetworks[ssid] = (wifiNetworks[ssid] ?: 0) + portion(entry.optLong("dl")) + portion(entry.optLong("ul"))
+            val ssid = if (entry.isNull("ssid")) null else entry.optString("ssid").takeIf { it.isNotBlank() }
+            val download = entry.optLong("dl").coerceAtLeast(0)
+            val upload = entry.optLong("ul").coerceAtLeast(0)
+            if (download > Long.MAX_VALUE - detailTotal || upload > Long.MAX_VALUE - detailTotal - download) continue
+            val bytes = download + upload
+            recordedNetworks[ssid] = (recordedNetworks[ssid] ?: 0) + bytes
+            detailTotal += bytes
         }
-        val totals = row.payload.optJSONObject("totals")
-        if (totals != null && totals.has("mobile") && totals.has("wifi")) {
-            mobile += portion(totals.optLong("mobile")); wifi += portion(totals.optLong("wifi"))
-        } else if (row.payload.has("mobileApps") && row.payload.has("wifiApps")) {
-            mobile += portion(payloadApps(row.payload, "MOBILE").sumOf { it.total })
-            wifi += portion(payloadApps(row.payload, "WIFI").sumOf { it.total })
-        } else splitMissing++
+        hasWifiBreakdown = hasWifiBreakdown || networks != null
+        val wifiInRange = portion(recordedWifi ?: detailTotal)
+        val weightTotal = maxOf(recordedWifi ?: 0, detailTotal)
+        if (weightTotal > 0 && wifiInRange > 0) {
+            var offset = 0L
+            for ((ssid, bytes) in recordedNetworks) {
+                val share = proportionalBytes(wifiInRange, offset, offset + bytes, weightTotal)
+                wifiNetworks[ssid] = (wifiNetworks[ssid] ?: 0) + share
+                offset += bytes
+            }
+            val missing = proportionalBytes(wifiInRange, offset, weightTotal, weightTotal)
+            if (missing > 0) wifiNetworks[null] = (wifiNetworks[null] ?: 0) + missing
+        }
         FamilyDay(day, apps.sumOf { it.total }, apps.sumOf { it.download }, apps.sumOf { it.upload })
     }
     val total = bins.sumOf { it.total }
@@ -156,9 +196,11 @@ fun buildFamilySeries(rows: List<FamilySnapshot>, start: Long, end: Long, networ
     var day = first; var count = 0
     while (day < last) { count++; day = RangeUtils.midnight(day, 1) }
     val todayMissing = if (RangeUtils.midnight(now) in first until last && RangeUtils.midnight(now) !in days) 1 else 0
+    val breakdown = if (hasWifiBreakdown) wifiNetworks.filterValues { it > 0 }
+        .map { FamilyNetwork(it.key, it.value) }.sortedByDescending { it.total } else emptyList()
     return FamilySeries(apps, bins, total, mobile.takeIf { splitMissing < days.size }, wifi.takeIf { splitMissing < days.size },
         (count - days.size - todayMissing).coerceAtLeast(0), splitMissing, partial,
-        wifiNetworks.map { FamilyNetwork(it.key, it.value) }.sortedByDescending { it.total })
+        breakdown)
 }
 
 fun shouldNotifyRequest(askedBytes: Long, requestAt: Long, grantedRequestAt: Long?, notifiedAt: Long?): Boolean =

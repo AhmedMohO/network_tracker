@@ -42,7 +42,6 @@ import com.anonymous.network_tracker.data.util.preserveWifiAttribution
 import com.anonymous.network_tracker.data.util.snapshotRetainsUsage
 import com.anonymous.network_tracker.data.util.wifiLimitUsedBytes
 import com.anonymous.network_tracker.service.WifiSessions
-import com.anonymous.network_tracker.service.WifiWatchService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -81,7 +80,6 @@ class UsageRepository(private val context: Context) {
         }
 
         val liveSlices = if (split.live != null && UsageAccess.has(context)) {
-            WifiWatchService.sample(context)
             statsReader.appUsageByWifiNetwork(WifiUsageQuery(split.live.start, split.live.end)).networks
         } else {
             emptyList()
@@ -105,16 +103,10 @@ class UsageRepository(private val context: Context) {
         if (!UsageAccess.has(context)) return@withContext
         val range = RangeUtils.calendarDayRange(dayStart)
         require(range.end <= System.currentTimeMillis()) { "Only completed days can be archived" }
-        val perNetwork = WifiSessions.isEnabled(context)
         val previous = dao.getRows(range.start, range.end)
 
         val mobile = statsReader.appUsage(UsageQuery(range.start, range.end, "MOBILE"))
-        val freshWifi = if (perNetwork) {
-            statsReader.appUsageByWifiNetwork(WifiUsageQuery(range.start, range.end)).networks
-        } else {
-            val w = statsReader.appUsage(UsageQuery(range.start, range.end, "WIFI"))
-            listOf(WifiNetworkSlice(ssid = null, apps = w.apps, totals = UsageTotals(0, 0, 0)))
-        }
+        val freshWifi = statsReader.appUsageByWifiNetwork(WifiUsageQuery(range.start, range.end)).networks
         val wifiSlices = preserveWifiAttribution(freshWifi, archiveWifiSlices(previous, range))
 
         val entities = ArrayList<DailyUsageEntity>()

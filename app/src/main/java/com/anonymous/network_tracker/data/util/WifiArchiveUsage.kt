@@ -5,23 +5,47 @@ import com.anonymous.network_tracker.data.model.UsageTotals
 import com.anonymous.network_tracker.core.reconcileWifiBytes
 
 internal fun preserveWifiAttribution(fresh: List<WifiNetworkSlice>, previous: List<WifiNetworkSlice>): List<WifiNetworkSlice> {
-    val totals = mergeUsage(fresh.flatMap { it.apps }).associateBy { it.uid }
-    val observed = fresh.filter { it.ssid != null }.flatMap { it.apps }.filter { it.total > 0 }.map { it.uid }.toSet()
-    if (previous.none { slice -> slice.ssid != null && slice.apps.any { it.uid in totals && it.uid !in observed } }) return fresh
+    val unknown = mergeUsage(fresh.filter { it.ssid == null }.flatMap { it.apps }).associate {
+        it.uid to longArrayOf(it.download, it.upload, 0, 0)
+    }
+    if (unknown.isEmpty() || previous.none { it.ssid != null }) return fresh
+
     val byNetwork = linkedMapOf<String?, HashMap<Int, LongArray>>()
-    for ((slices, restoring) in listOf(fresh to false, previous to true)) {
-        for (slice in slices) {
-            if (restoring && slice.ssid == null) continue
-            for (app in slice.apps) {
-                if (app.uid !in totals) continue
-                if (restoring && app.uid in observed) continue
-                if (!restoring && app.uid !in observed) continue
-                val slot = byNetwork.getOrPut(slice.ssid) { HashMap() }.getOrPut(app.uid) { LongArray(4) }
-                slot[0] += app.download
-                slot[1] += app.upload
-            }
+    for (slice in fresh) {
+        if (slice.ssid == null) continue
+        val apps = byNetwork.getOrPut(slice.ssid) { HashMap() }
+        for (app in slice.apps) {
+            val slot = apps.getOrPut(app.uid) { LongArray(4) }
+            slot[0] += app.download
+            slot[1] += app.upload
         }
     }
+    val recovered = linkedMapOf<String?, HashMap<Int, LongArray>>()
+    for (slice in previous) {
+        if (slice.ssid == null) continue
+        for (app in slice.apps) {
+            if (app.uid !in unknown) continue
+            val current = byNetwork[slice.ssid]?.get(app.uid)
+            val rx = (app.download - (current?.get(0) ?: 0)).coerceAtLeast(0)
+            val tx = (app.upload - (current?.get(1) ?: 0)).coerceAtLeast(0)
+            if (rx == 0L && tx == 0L) continue
+            recovered.getOrPut(slice.ssid) { HashMap() }[app.uid] = longArrayOf(rx, tx, 0, 0)
+        }
+    }
+    // Only previously named bytes that fit inside the fresh Unknown totals can be restored.
+    reconcileWifiBytes(recovered, unknown)
+    recovered.remove(null)
+    if (recovered.isEmpty()) return fresh
+    for ((ssid, apps) in recovered) {
+        val target = byNetwork.getOrPut(ssid) { HashMap() }
+        for ((uid, bytes) in apps) {
+            val slot = target.getOrPut(uid) { LongArray(4) }
+            slot[0] += bytes[0]
+            slot[1] += bytes[1]
+        }
+    }
+
+    val totals = mergeUsage(fresh.flatMap { it.apps }).associateBy { it.uid }
     val summary = totals.mapValues { (_, app) ->
         val fg = (app.foreground ?: 0).coerceIn(0, app.total)
         val fgRx = minOf(fg, app.download)

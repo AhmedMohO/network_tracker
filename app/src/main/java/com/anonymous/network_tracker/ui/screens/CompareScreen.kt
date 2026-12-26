@@ -57,10 +57,10 @@ fun CompareScreen(modifier: Modifier = Modifier, usageState: UsageState = rememb
     var isLoading by remember { mutableStateOf(false) }
 
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedOnResumeEffect(usageState.now) { settings = settingsRepo.loadSettings() }
+    LaunchedOnResumeEffect(usageState.refreshRevision) { settings = settingsRepo.loadSettings() }
     val currentRange = usageState.activeRange(settings.cycleStartDay)
     val previousRange = RangeUtils.previousRange(currentRange, settings.cycleStartDay, usageState.now)
-    LaunchedEffect(currentRange, previousRange, selectedNetwork, settings.showSystemApps, usageState.now) {
+    LaunchedEffect(currentRange, previousRange, selectedNetwork, settings.showSystemApps, usageState.refreshRevision) {
         isLoading = true
         error = null
         comparisonList = emptyList()

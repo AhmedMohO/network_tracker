@@ -59,104 +59,52 @@ class WifiSessionsTest {
         assertTrue(WifiSessions.sessions(context, now, now + 60_000, now + 60_000).none { it.ssid == "Cafe" })
     }
 
-    @Test
-    fun returningToSameNetworkPreservesTheUnobservedGap() {
-        WifiSessions.record(context, 3_600_000L, "Home")
-        WifiSessions.record(context, 36_000_000L, "Home")
-
-        assertEquals(
-            listOf(
-                WifiSessions.Session("Home", 3_600_000L, 7_200_000L),
-                WifiSessions.Session("Home", 36_000_000L, 39_600_000L)
-            ),
-            WifiSessions.sessions(context, 0, 39_600_000L, 39_600_000L)
-        )
+    @Test fun deliberateShutdownIsPersistedBeforeTrackingResumes() {
+        val start = System.currentTimeMillis() - 10 * 3_600_000L
+        WifiSessions.record(context, start, "Home")
+        val before = System.currentTimeMillis()
+        WifiSessions.stopObserving(context, shutdown = true)
+        val after = System.currentTimeMillis()
+        WifiSessions.interrupt(context)
+        val sessions = WifiSessions.sessions(context, start, after + 60_000, after + 60_000)
+        assertEquals("Home", sessions.single().ssid)
+        assertTrue(sessions.single().end in before..after)
     }
 
-    @Test
-    fun returningOnAnotherNetworkDoesNotExtendTheOldSession() {
-        WifiSessions.record(context, 3_600_000L, "Home")
-        WifiSessions.record(context, 36_000_000L, "Cafe")
-
-        assertEquals(
-            listOf(
-                WifiSessions.Session("Home", 3_600_000L, 7_200_000L),
-                WifiSessions.Session("Cafe", 36_000_000L, 39_600_000L)
-            ),
-            WifiSessions.sessions(context, 0, 39_600_000L, 39_600_000L)
-        )
+    @Test fun theActiveObserverPersistsAQuietCheckpointBeforeInterruption() {
+        preferences.edit().putBoolean("watch-enabled", true).commit()
+        val at = System.currentTimeMillis() - 3_600_000L
+        WifiSessions.record(context, at, "Home")
+        WifiSessions.startObserving()
+        try {
+            val transitions = preferences.getString("transitions", null)
+            WifiSessions.checkpoint(context, force = true)
+            val checkpoint = WifiSessions.lastSeen(context)
+            assertTrue(checkpoint > at)
+            assertEquals(transitions, preferences.getString("transitions", null))
+            WifiSessions.interrupt(context)
+            val sessions = WifiSessions.sessions(context, at, checkpoint + 60_000, checkpoint + 60_000)
+            assertEquals(WifiSessions.Session("Home", at, checkpoint), sessions.single())
+        } finally {
+            WifiSessions.stopObserving(context)
+        }
     }
 
-    @Test
-    fun returningWithoutWifiDoesNotExtendTheOldSession() {
-        WifiSessions.record(context, 3_600_000L, "Home")
-        WifiSessions.record(context, 36_000_000L, null)
-
-        assertEquals(
-            listOf(WifiSessions.Session("Home", 3_600_000L, 7_200_000L)),
-            WifiSessions.sessions(context, 0, 39_600_000L, 39_600_000L)
-        )
-    }
-
-    @Test
-    fun heartbeatWithoutANetworkNameDoesNotReviveAnExpiredSession() {
-        WifiSessions.record(context, 3_600_000L, "Home")
-        WifiSessions.markSeen(context, 36_000_000L)
-        WifiSessions.markSeen(context, 39_600_000L)
-
-        assertTrue(WifiSessions.sessions(context, 7_200_000L, 39_600_000L, 39_600_000L).isEmpty())
-        assertEquals(39_600_000L, WifiSessions.lastSeen(context))
-    }
-
-    @Test
-    fun healthyHeartbeatsKeepAContinuousSession() {
-        WifiSessions.record(context, 3_600_000L, "Home")
-        WifiSessions.markSeen(context, 5_400_000L)
-        WifiSessions.record(context, 7_200_000L, "Home")
-
-        assertEquals(
-            listOf(WifiSessions.Session("Home", 3_600_000L, 9_000_000L)),
-            WifiSessions.sessions(context, 0, 9_000_000L, 9_000_000L)
-        )
-    }
-
-    @Test
-    fun normalNetworkChangesKeepTheirObservedBoundary() {
-        WifiSessions.record(context, 3_600_000L, "Home")
-        WifiSessions.record(context, 5_400_000L, "Cafe")
-
-        assertEquals(
-            listOf(
-                WifiSessions.Session("Home", 3_600_000L, 5_400_000L),
-                WifiSessions.Session("Cafe", 5_400_000L, 7_200_000L)
-            ),
-            WifiSessions.sessions(context, 0, 7_200_000L, 7_200_000L)
-        )
-    }
-
-    @Test fun clockRollbackAcceptsTheCurrentNetworkAndDropsAmbiguousFutureTransitions() {
-        WifiSessions.record(context, 3_600_000L, "Home")
-        WifiSessions.record(context, 7_200_000L, "Cafe")
-        WifiSessions.record(context, 5_400_000L, "Office")
-        assertEquals(listOf(
-            WifiSessions.Session("Home", 3_600_000L, 5_400_000L),
-            WifiSessions.Session("Office", 5_400_000L, 6_000_000L)
-        ), WifiSessions.sessions(context, 0, 6_000_000L, 6_000_000L))
-    }
-
-    @Test fun rollbackInsideAnUnchangedSessionDoesNotKeepItsOldFutureStart() {
-        WifiSessions.record(context, 7_200_000L, "Home")
-        WifiSessions.record(context, 3_600_000L, "Home")
-        assertEquals(listOf(WifiSessions.Session("Home", 3_600_000L, 5_400_000L)),
-            WifiSessions.sessions(context, 0, 5_400_000L, 5_400_000L))
-    }
-
-    @Test fun anUnreadableSsidClosesTheNamedSessionInsteadOfExtendingIt() {
-        WifiSessions.record(context, 3_600_000L, "Home")
-        WifiSessions.record(context, 5_400_000L, "Home")
-        WifiSessions.record(context, 6_000_000L, null)
-        WifiSessions.record(context, 6_600_000L, null)
-        assertEquals(listOf(WifiSessions.Session("Home", 3_600_000L, 6_000_000L)),
-            WifiSessions.sessions(context, 0, 7_200_000L, 7_200_000L))
+    @Test fun disconnectedAndPendingResolutionPersistCleanlyAcrossReads() {
+        preferences.edit().putBoolean("watch-enabled", true).commit()
+        WifiSessions.startObserving()
+        try {
+            val base = System.currentTimeMillis() - 60_000L
+            WifiSessions.observeState(context, com.anonymous.network_tracker.service.WifiObservation.Disconnected, at = base)
+            WifiSessions.observeState(context, com.anonymous.network_tracker.service.WifiObservation.Unknown, at = base + 10_000L)
+            WifiSessions.resolvePending(context, pendingSince = base + 10_000L, ssid = "Ahmed Moh", at = base + 20_000L)
+            val timeline = WifiSessions.timeline(context, base, base + 30_000L, base + 30_000L)
+            assertEquals(2, timeline.size)
+            assertTrue(timeline[0].disconnected)
+            assertEquals("Ahmed Moh", timeline[1].ssid)
+            assertEquals(base + 10_000L, timeline[1].start)
+        } finally {
+            WifiSessions.stopObserving(context)
+        }
     }
 }

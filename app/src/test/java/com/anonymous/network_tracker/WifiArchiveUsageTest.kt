@@ -33,4 +33,19 @@ class WifiArchiveUsageTest {
         assertEquals(listOf("Cafe"), result.map { it.ssid })
         assertEquals(120L, result.single().totals.total)
     }
+
+    @Test fun partialFreshAttributionKeepsPreviouslyNamedBytesFromTheUnknownRemainder() {
+        val previous = listOf(slice("Home", 60, 20), slice("Work", 40, 5))
+        val fresh = listOf(slice("Home", 60, 20), slice(null, 40, 10))
+        val result = preserveWifiAttribution(fresh, previous).associate { it.ssid to it.totals }
+        assertEquals(mapOf("Home" to UsageTotals(60, 20, 80), "Work" to UsageTotals(40, 5, 45),
+            null to UsageTotals(0, 5, 5)), result)
+    }
+
+    @Test fun recoveryOnlyRestoresTheDifferenceAndCannotExceedFreshTotals() {
+        val previous = listOf(slice("Home", 60, 30), slice("Work", 60, 30))
+        val fresh = listOf(slice("Home", 40, 20), slice(null, 40, 20))
+        val result = preserveWifiAttribution(fresh, previous).associate { it.ssid to it.totals }
+        assertEquals(mapOf("Home" to UsageTotals(50, 25, 75), "Work" to UsageTotals(30, 15, 45)), result)
+    }
 }

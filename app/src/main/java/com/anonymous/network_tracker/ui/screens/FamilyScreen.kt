@@ -765,7 +765,7 @@ private fun FamilyChildDetailView(
     runAction: (suspend () -> Unit) -> Unit
 ) {
     val range = state.activeRange(settings.cycleStartDay)
-    val series = remember(childRows, range, state.selectedNetwork) {
+    val series = remember(childRows, range, state.selectedNetwork, state.refreshRevision) {
         buildFamilySeries(childRows, range.start, range.end, state.selectedNetwork, state.now)
     }
     val stale = state.now - summary.lastSeen > 3 * 3_600_000L
